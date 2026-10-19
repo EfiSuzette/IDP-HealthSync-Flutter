@@ -1,17 +1,24 @@
 import '../ble/ble_manager.dart';
 import '../ble/sensor_handler.dart';
+import '../ble/step_handler.dart';
 import '../models/sensor_data.dart';
 import 'sensor_repository.dart';
 
 class BleSensorRepository implements SensorRepository {
   final _sensor = SensorHandler();
+  final _step = StepHandler();
+
   late final BleManager _manager = BleManager([
     _sensor,
-    // AudioHandler() goes here once the Watch Team gives the UUID
+    _step,
+    // AudioHandler() goes here once the UUID is provided
   ]);
 
   @override
   Stream<SensorData> get sensorStream => _sensor.stream;
+
+  @override
+  Stream<int> get stepStream => _step.stream;
 
   @override
   Stream<WatchStatus> get status => _manager.status;

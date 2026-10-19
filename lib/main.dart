@@ -5,6 +5,8 @@ import 'data/mock_sensor_repository.dart';
 import 'data/sensor_repository.dart';
 import 'ui/dashboard_screen.dart';
 
+// flutter run                              -> mock data
+// flutter run --dart-define=USE_MOCK=false -> real watch
 const useMock = bool.fromEnvironment('USE_MOCK', defaultValue: true);
 
 void main() {
@@ -15,6 +17,7 @@ void main() {
     ),
   );
 }
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 

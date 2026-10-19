@@ -17,6 +17,7 @@ class BleManager {
   StreamSubscription? _connSub;
   bool _wantConnected = false;
   bool _retryPending = false;
+  bool _busy = false; // prevents two connect attempts running at once
 
   Future<void> start() async {
     _wantConnected = true;
@@ -24,6 +25,8 @@ class BleManager {
   }
 
   Future<void> _scanAndConnect() async {
+    if (_busy) return;
+    _busy = true;
     try {
       if (!await requestBlePermissions()) throw 'Permission denied';
 
@@ -32,45 +35,21 @@ class BleManager {
       }
 
       _status.add(WatchStatus.scanning);
-
-      // Start unfiltered scan
       await FlutterBluePlus.startScan(
+        withServices: [BleConfig.serviceUuid],
         timeout: const Duration(seconds: 10),
       );
-
-      // Match HealthSync Watch by device name OR by advertised Service UUID
-      final ScanResult result = await FlutterBluePlus.scanResults
-          .expand((list) => list)
-          .firstWhere(
-            (r) =>
-        r.device.platformName == 'HealthSync Watch' ||
-            r.advertisementData.advName == 'HealthSync Watch' ||
-            r.advertisementData.serviceUuids.contains(BleConfig.serviceUuid),
-      )
-          .timeout(
-        const Duration(seconds: 10),
-        onTimeout: () => throw 'HealthSync Watch not found in BLE scan results',
-      );
-
+      final results = await FlutterBluePlus.scanResults
+          .firstWhere((l) => l.isNotEmpty)
+          .timeout(const Duration(seconds: 10));
       await FlutterBluePlus.stopScan();
 
-      _device = result.device;
-      debugPrint('Target device identified: ${_device!.remoteId} (${_device!.platformName})');
-
+      _device = results.first.device;
       _status.add(WatchStatus.connecting);
-
       await _device!.connect(
         license: License.nonprofit,
         autoConnect: false,
       );
-
-      // Request larger MTU size for optimal telemetry throughput
-      try {
-        await _device!.requestMtu(512);
-      } catch (e) {
-        debugPrint('MTU request ignored/failed: $e');
-      }
-
       await _setup(_device!);
       _status.add(WatchStatus.connected);
 
@@ -88,39 +67,41 @@ class BleManager {
           ? WatchStatus.reconnecting
           : WatchStatus.disconnected);
       _scheduleRetry();
+    } finally {
+      _busy = false;
     }
   }
 
   // Runs after EVERY (re)connect: services must be rediscovered.
   Future<void> _setup(BluetoothDevice d) async {
     final services = await d.discoverServices();
-
-    // Log all discovered services for easy debugging in console
-    debugPrint('Discovered ${services.length} GATT services:');
-    for (final s in services) {
-      debugPrint(' -> Service: ${s.uuid}');
-    }
-
     final matches =
-    services.where((s) => s.uuid == BleConfig.serviceUuid).toList();
-
-    if (matches.isEmpty) {
-      throw 'Service ${BleConfig.serviceUuid} not found on ${_device!.remoteId}';
-    }
-
+        services.where((s) => s.uuid == BleConfig.serviceUuid).toList();
+    if (matches.isEmpty) throw 'Service not found';
     final service = matches.first;
 
     for (final h in handlers) {
       final found =
-      service.characteristics.where((c) => c.uuid == h.uuid).toList();
+          service.characteristics.where((c) => c.uuid == h.uuid).toList();
       if (found.isEmpty) {
-        debugPrint('Characteristic ${h.uuid} missing on service, skipped');
+        debugPrint('Characteristic ${h.uuid} missing, skipped');
         continue;
       }
       final c = found.first;
-      await c.setNotifyValue(true);
+
+      // Listener is tied to this connection: removed automatically on
+      // disconnect, so reconnecting never stacks duplicate listeners.
       d.cancelWhenDisconnected(c.onValueReceived.listen(h.onData));
-      debugPrint('Subscribed to characteristic notifications: ${h.uuid}');
+      await c.setNotifyValue(true);
+
+      // One initial read so the UI shows the current value right away.
+      if (c.properties.read) {
+        try {
+          h.onData(await c.read());
+        } catch (e) {
+          debugPrint('Initial read failed for ${h.uuid}: $e');
+        }
+      }
     }
   }
 
