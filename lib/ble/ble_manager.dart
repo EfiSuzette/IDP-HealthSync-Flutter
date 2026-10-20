@@ -17,7 +17,7 @@ class BleManager {
   StreamSubscription? _connSub;
   bool _wantConnected = false;
   bool _retryPending = false;
-  bool _busy = false; // prevents two connect attempts running at once
+  bool _busy = false;
 
   Future<void> start() async {
     _wantConnected = true;
@@ -35,21 +35,37 @@ class BleManager {
       }
 
       _status.add(WatchStatus.scanning);
-      await FlutterBluePlus.startScan(
-        withServices: [BleConfig.serviceUuid],
-        timeout: const Duration(seconds: 10),
-      );
-      final results = await FlutterBluePlus.scanResults
-          .firstWhere((l) => l.isNotEmpty)
-          .timeout(const Duration(seconds: 10));
+
+      // Unfiltered scan; match in software by name OR service UUID.
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
+
+      final ScanResult result = await FlutterBluePlus.scanResults
+          .expand((list) => list)
+          .map((r) {
+            debugPrint(
+                'Seen: name="${r.advertisementData.advName}" '
+                'platform="${r.device.platformName}" '
+                'uuids=${r.advertisementData.serviceUuids} '
+                'id=${r.device.remoteId}');
+            return r;
+          })
+          .firstWhere((r) =>
+              r.device.platformName == BleConfig.deviceName ||
+              r.advertisementData.advName == BleConfig.deviceName ||
+              r.advertisementData.serviceUuids
+                  .any((u) => sameUuid(u, BleConfig.serviceUuid)))
+          .timeout(
+            const Duration(seconds: 10),
+            onTimeout: () => throw 'HealthSync Watch not found in scan',
+          );
       await FlutterBluePlus.stopScan();
 
-      _device = results.first.device;
+      _device = result.device;
       _status.add(WatchStatus.connecting);
-      await _device!.connect(
-        license: License.nonprofit,
-        autoConnect: false,
-      );
+      await _device!.connect(license: License.nonprofit, autoConnect: false);
+      try {
+        await _device!.requestMtu(512);
+      } catch (_) {}
       await _setup(_device!);
       _status.add(WatchStatus.connected);
 
@@ -75,31 +91,35 @@ class BleManager {
   // Runs after EVERY (re)connect: services must be rediscovered.
   Future<void> _setup(BluetoothDevice d) async {
     final services = await d.discoverServices();
+    for (final s in services) {
+      debugPrint('Service found: ${s.uuid}');
+    }
     final matches =
-        services.where((s) => s.uuid == BleConfig.serviceUuid).toList();
+        services.where((s) => sameUuid(s.uuid, BleConfig.serviceUuid)).toList();
     if (matches.isEmpty) throw 'Service not found';
     final service = matches.first;
 
     for (final h in handlers) {
-      final found =
-          service.characteristics.where((c) => c.uuid == h.uuid).toList();
+      final found = service.characteristics
+          .where((c) => sameUuid(c.uuid, h.uuid))
+          .toList();
       if (found.isEmpty) {
         debugPrint('Characteristic ${h.uuid} missing, skipped');
         continue;
       }
       final c = found.first;
 
-      // Listener is tied to this connection: removed automatically on
-      // disconnect, so reconnecting never stacks duplicate listeners.
+      // Tied to this connection, so reconnecting never stacks listeners.
       d.cancelWhenDisconnected(c.onValueReceived.listen(h.onData));
       await c.setNotifyValue(true);
+      debugPrint('Subscribed to ${c.uuid}');
 
       // One initial read so the UI shows the current value right away.
       if (c.properties.read) {
         try {
           h.onData(await c.read());
         } catch (e) {
-          debugPrint('Initial read failed for ${h.uuid}: $e');
+          debugPrint('Initial read failed for ${c.uuid}: $e');
         }
       }
     }
