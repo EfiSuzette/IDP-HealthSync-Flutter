@@ -27,25 +27,25 @@ class MockSensorRepository implements SensorRepository {
     await Future.delayed(const Duration(seconds: 1));
     _status.add(WatchStatus.connected);
 
-    // Sensor stream at 25 Hz
+    // Matches the watch: one packet roughly every 200 ms
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
       _t++;
-      final pulse = sin(_t * 2 * pi * 1.2 / 25); // ~72 bpm
+      // Every 40 packets (~8 s), simulate 3 s of "no valid reading"
+      final invalid = (_t % 40) >= 25;
       _data.add(SensorData(
-        ir: (100000 + 3000 * pulse).round(),
-        red: (50000 + 1500 * pulse).round(),
+        heartRate: invalid ? null : (72 + 6 * sin(_t / 10)).round(),
+        spo2: invalid ? null : (97 + sin(_t / 15)).round(),
         temperature: 36.6 + 0.1 * sin(_t / 50),
-        ax: 10 * sin(_t / 10),
-        ay: -5,
-        az: 1000,
+        ax: 0.01 * sin(_t / 10),
+        ay: -0.005,
+        az: 1.0,
         gx: sin(_t / 7),
         gy: 0,
         gz: 0,
       ));
     });
 
-    // Step stream: one step every 0.6 s
     _stepCount = 0;
     _stepTimer?.cancel();
     _stepTimer = Timer.periodic(const Duration(milliseconds: 600), (_) {

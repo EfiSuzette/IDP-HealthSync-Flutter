@@ -1,14 +1,14 @@
 class SensorData {
-  final int ir; // raw ADC, uint24
-  final int red; // raw ADC, uint24
+  final int? heartRate; // bpm, null when HR flag is clear
+  final int? spo2; // %, null when SpO2 flag is clear
   final double temperature; // °C
-  final double ax, ay, az; // mg
-  final double gx, gy, gz; // °/s
+  final double ax, ay, az; // g
+  final double gx, gy, gz; // scale /100 (unit to be confirmed by Watch Team)
   final DateTime receivedAt;
 
   SensorData({
-    required this.ir,
-    required this.red,
+    required this.heartRate,
+    required this.spo2,
     required this.temperature,
     required this.ax,
     required this.ay,

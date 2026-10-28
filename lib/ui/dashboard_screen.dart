@@ -19,8 +19,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StreamSubscription<int>? _stepSub;
   SensorData? latest;
   int? steps;
-  final List<double> irBuffer = [];
-  static const maxPoints = 150;
+  final List<double> hrBuffer = []; // only valid HR readings
+  static const maxPoints = 100;
   static const stepGoal = 10000;
 
   @override
@@ -30,8 +30,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _sub = repo.sensorStream.listen((d) {
       setState(() {
         latest = d;
-        irBuffer.add(d.ir.toDouble());
-        if (irBuffer.length > maxPoints) irBuffer.removeAt(0);
+        if (d.heartRate != null) {
+          hrBuffer.add(d.heartRate!.toDouble());
+          if (hrBuffer.length > maxPoints) hrBuffer.removeAt(0);
+        }
       });
     });
     _stepSub = repo.stepStream.listen((s) => setState(() => steps = s));
@@ -59,7 +61,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final d = latest;
     final motion =
-        d == null ? 0.0 : sqrt(d.ax * d.ax + d.ay * d.ay + d.az * d.az) / 1000;
+        d == null ? 0.0 : sqrt(d.ax * d.ax + d.ay * d.ay + d.az * d.az);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Smartwatch Monitor')),
@@ -101,6 +103,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 12),
 
+          // Vitals: HR + SpO2
+          Row(
+            children: [
+              Expanded(
+                child: _vitalCard(
+                  Icons.favorite,
+                  'Heart rate',
+                  d?.heartRate?.toString() ?? '--',
+                  'bpm',
+                  Colors.redAccent,
+                  d != null && d.heartRate == null,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _vitalCard(
+                  Icons.bloodtype,
+                  'SpO₂',
+                  d?.spo2?.toString() ?? '--',
+                  '%',
+                  Colors.blueAccent,
+                  d != null && d.spo2 == null,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
           // Steps card
           Card(
             child: Padding(
@@ -135,21 +165,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Waveform card
+          // Heart-rate trend
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Live IR signal (MAX30102)',
+                  Text('Heart rate trend',
                       style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 12),
                   SizedBox(
-                    height: 140,
-                    child: WaveformChart(
-                        samples: irBuffer,
-                        color: Theme.of(context).colorScheme.primary),
+                    height: 120,
+                    child: hrBuffer.length < 2
+                        ? const Center(child: Text('Waiting for valid readings'))
+                        : WaveformChart(
+                            samples: hrBuffer,
+                            color: Colors.redAccent,
+                          ),
                   ),
                 ],
               ),
@@ -157,23 +190,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Metric grid
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 1.6,
+          // Temperature + motion
+          Row(
             children: [
-              _metric(Icons.thermostat, 'Temperature',
-                  d == null ? '--' : d.temperature.toStringAsFixed(2), '°C'),
-              _metric(Icons.directions_run, 'Motion',
-                  d == null ? '--' : motion.toStringAsFixed(2), 'g'),
-              _metric(Icons.light_mode, 'IR (raw)',
-                  d == null ? '--' : '${d.ir}', ''),
-              _metric(Icons.light_mode_outlined, 'RED (raw)',
-                  d == null ? '--' : '${d.red}', ''),
+              Expanded(
+                child: _metric(Icons.thermostat, 'Temperature',
+                    d == null ? '--' : d.temperature.toStringAsFixed(2), '°C'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _metric(Icons.directions_run, 'Motion',
+                    d == null ? '--' : motion.toStringAsFixed(2), 'g'),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -188,25 +216,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Text('Motion sensor (QMI8658)',
                       style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 8),
-                  _axisRow('Accel (mg)', d?.ax, d?.ay, d?.az, 0),
-                  _axisRow('Gyro (°/s)', d?.gx, d?.gy, d?.gz, 2),
+                  _axisRow('Accel (g)', d?.ax, d?.ay, d?.az, 3),
+                  _axisRow('Gyro', d?.gx, d?.gy, d?.gz, 2),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
-
-          // Pending vitals
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.favorite_border),
-              title: Text('Heart rate / SpO₂'),
-              subtitle: Text(
-                  'Calculated from IR/RED on the phone (in development)'),
-              trailing: Text('Pending'),
-            ),
-          ),
         ],
+      ),
+    );
+  }
+
+  Widget _vitalCard(IconData icon, String label, String value, String unit,
+      Color color, bool noSignal) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 6),
+              Text(label),
+            ]),
+            const SizedBox(height: 10),
+            Text.rich(TextSpan(children: [
+              TextSpan(
+                  text: value,
+                  style: const TextStyle(
+                      fontSize: 32, fontWeight: FontWeight.bold)),
+              TextSpan(text: ' $unit'),
+            ])),
+            const SizedBox(height: 4),
+            Text(
+              noSignal ? 'No valid reading' : ' ',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -217,13 +265,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Row(children: [
               Icon(icon, size: 18),
               const SizedBox(width: 6),
               Text(label),
             ]),
+            const SizedBox(height: 10),
             Text.rich(TextSpan(children: [
               TextSpan(
                   text: value,
