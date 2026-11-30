@@ -10,6 +10,8 @@ class SensorHandler implements CharacteristicHandler {
   final _ctrl = StreamController<SensorData>.broadcast();
   Stream<SensorData> get stream => _ctrl.stream;
 
+  @override bool get readOnConnect => true;
+
   @override
   Guid get uuid => BleConfig.sensorCharUuid;
 

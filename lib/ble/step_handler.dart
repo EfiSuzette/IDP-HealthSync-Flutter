@@ -9,6 +9,8 @@ class StepHandler implements CharacteristicHandler {
   final _ctrl = StreamController<int>.broadcast();
   Stream<int> get stream => _ctrl.stream;
 
+  @override bool get readOnConnect => true;
+
   @override
   Guid get uuid => BleConfig.stepCharUuid;
 

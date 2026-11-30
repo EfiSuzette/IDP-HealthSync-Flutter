@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../core/ble_config.dart';
@@ -41,14 +42,6 @@ class BleManager {
 
       final ScanResult result = await FlutterBluePlus.scanResults
           .expand((list) => list)
-          .map((r) {
-            debugPrint(
-                'Seen: name="${r.advertisementData.advName}" '
-                'platform="${r.device.platformName}" '
-                'uuids=${r.advertisementData.serviceUuids} '
-                'id=${r.device.remoteId}');
-            return r;
-          })
           .firstWhere((r) =>
               r.device.platformName == BleConfig.deviceName ||
               r.advertisementData.advName == BleConfig.deviceName ||
@@ -62,7 +55,7 @@ class BleManager {
 
       _device = result.device;
       _status.add(WatchStatus.connecting);
-      await _device!.connect(license: License.nonprofit, autoConnect: false);
+      await _device!.connect(license: License.free, autoConnect: false);
       try {
         await _device!.requestMtu(512);
       } catch (_) {}
@@ -94,15 +87,15 @@ class BleManager {
     for (final s in services) {
       debugPrint('Service found: ${s.uuid}');
     }
-    final matches =
-        services.where((s) => sameUuid(s.uuid, BleConfig.serviceUuid)).toList();
-    if (matches.isEmpty) throw 'Service not found';
-    final service = matches.first;
+    if (!services.any((s) => sameUuid(s.uuid, BleConfig.serviceUuid))) {
+      throw 'Service not found';
+    }
+
+    // Search every service, in case new characteristics live in another one.
+    final allChars = [for (final s in services) ...s.characteristics];
 
     for (final h in handlers) {
-      final found = service.characteristics
-          .where((c) => sameUuid(c.uuid, h.uuid))
-          .toList();
+      final found = allChars.where((c) => sameUuid(c.uuid, h.uuid)).toList();
       if (found.isEmpty) {
         debugPrint('Characteristic ${h.uuid} missing, skipped');
         continue;
@@ -114,13 +107,39 @@ class BleManager {
       await c.setNotifyValue(true);
       debugPrint('Subscribed to ${c.uuid}');
 
-      // One initial read so the UI shows the current value right away.
-      if (c.properties.read) {
+      if (h.readOnConnect && c.properties.read) {
         try {
           h.onData(await c.read());
         } catch (e) {
           debugPrint('Initial read failed for ${c.uuid}: $e');
         }
+      }
+    }
+
+    // Time sync runs in the background so it never delays "connected".
+    final timeChars =
+        allChars.where((c) => sameUuid(c.uuid, BleConfig.timeSyncCharUuid));
+    if (timeChars.isEmpty) {
+      debugPrint('Time sync characteristic missing, skipped');
+    } else {
+      unawaited(_syncTime(d, timeChars.first));
+    }
+  }
+
+  /// Writes Unix epoch milliseconds (UTC) as uint64 little-endian, with response.
+  Future<void> _syncTime(BluetoothDevice d, BluetoothCharacteristic c) async {
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      if (!d.isConnected) return;
+      try {
+        final bd = ByteData(8)
+          ..setUint64(0, DateTime.now().toUtc().millisecondsSinceEpoch,
+              Endian.little);
+        await c.write(bd.buffer.asUint8List(), withoutResponse: false);
+        debugPrint('Time sync OK (attempt $attempt)');
+        return;
+      } catch (e) {
+        debugPrint('Time sync failed (attempt $attempt): $e');
+        await Future.delayed(const Duration(seconds: 1));
       }
     }
   }

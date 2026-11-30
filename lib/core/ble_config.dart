@@ -7,6 +7,9 @@ class BleConfig {
   static final serviceUuid = Guid('4fafc201-1fb5-459e-8fcc-c5c9c331914b');
   static final sensorCharUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8');
   static final stepCharUuid = Guid('4fafc202-1fb5-459e-8fcc-c5c9c331914b');
+  static final sosCharUuid = Guid('805e11d9-0c62-35a7-214f-448b923a6d10'); // READ + NOTIFY, 1 byte
+  static final voiceCharUuid = Guid('d5a17b21-6e4c-4f83-9a22-7c4d31b6e001'); // NOTIFY, UTF-8 text
+  static final timeSyncCharUuid = Guid('8c0f0001-6a31-4b92-8d70-5a40c2b70001'); // WRITE (with response), 8 bytes
 
   static final Guid? audioCharUuid = null;
 }
@@ -20,5 +23,5 @@ Guid reverseGuid(Guid g) {
       '${r.substring(12, 16)}-${r.substring(16, 20)}-${r.substring(20)}');
 }
 
-/// True if [a] equals [b] in either byte order (safety net, harmless to keep).
+/// True if [a] equals [b] in either byte order (safety net).
 bool sameUuid(Guid a, Guid b) => a == b || a == reverseGuid(b);

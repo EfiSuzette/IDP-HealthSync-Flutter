@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../data/sensor_repository.dart';
 import '../models/sensor_data.dart';
 import 'waveform_chart.dart';
+import 'alerts_section.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -102,6 +103,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             },
           ),
           const SizedBox(height: 12),
+                    const AlertsSection(),
 
           // Vitals: HR + SpO2
           Row(
