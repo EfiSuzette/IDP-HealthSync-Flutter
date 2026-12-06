@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../data/sensor_repository.dart';
 import '../models/sensor_data.dart';
+import 'assistant_screen.dart';
 import 'waveform_chart.dart';
 import 'alerts_section.dart';
 import '../services/background_service.dart';
@@ -70,7 +71,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         d == null ? 0.0 : sqrt(d.ax * d.ax + d.ay * d.ay + d.az * d.az);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Smartwatch Monitor')),
+      appBar: AppBar(
+        title: const Text('Smartwatch Monitor'),
+        actions: [
+          IconButton(
+            tooltip: 'Health assistant',
+            icon: const Icon(Icons.auto_awesome),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AssistantScreen(),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

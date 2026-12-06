@@ -39,6 +39,8 @@ dependencies:
   provider: ^6.1.5+1
   flutter_foreground_task: ^11.0.3
   flutter_local_notifications: ^23.0.4
+  flutter_edge_ai: ^2.8.0
+  flutter_edge_ai_litertlm: ^1.22.1
 
 dev_dependencies:
   flutter_test:
