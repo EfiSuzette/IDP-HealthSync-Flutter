@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../core/ble_config.dart';
@@ -55,7 +54,7 @@ class BleManager {
 
       _device = result.device;
       _status.add(WatchStatus.connecting);
-      await _device!.connect(license: License.free, autoConnect: false);
+      await _device!.connect(license: License.nonprofit, autoConnect: false);
       try {
         await _device!.requestMtu(512);
       } catch (_) {}

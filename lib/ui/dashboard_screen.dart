@@ -6,6 +6,8 @@ import '../data/sensor_repository.dart';
 import '../models/sensor_data.dart';
 import 'waveform_chart.dart';
 import 'alerts_section.dart';
+import '../services/background_service.dart';
+import '../services/sos_alert_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -15,6 +17,7 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  late final SosAlertService _sosAlert;
   late final SensorRepository repo;
   StreamSubscription<SensorData>? _sub;
   StreamSubscription<int>? _stepSub;
@@ -28,6 +31,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     repo = context.read<SensorRepository>();
+    _sosAlert = SosAlertService(repo)..start();
     _sub = repo.sensorStream.listen((d) {
       setState(() {
         latest = d;
@@ -42,6 +46,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _sosAlert.dispose();
     _sub?.cancel();
     _stepSub?.cancel();
     super.dispose();
@@ -90,12 +95,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ),
                       connected
-                          ? OutlinedButton(
-                              onPressed: repo.disconnect,
-                              child: const Text('Disconnect'))
-                          : FilledButton(
-                              onPressed: repo.connect,
-                              child: const Text('Connect')),
+    ? OutlinedButton(
+        onPressed: () async {
+          await repo.disconnect();
+          await BackgroundService.stop();
+        },
+        child: const Text('Disconnect'))
+    : FilledButton(
+        onPressed: () async {
+          final ok = await BackgroundService.start();
+          if (ok) await repo.connect();
+        },
+        child: const Text('Connect')),
                     ],
                   ),
                 ),
