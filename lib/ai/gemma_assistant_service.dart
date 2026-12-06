@@ -25,13 +25,21 @@ class AssistantChatMessage {
 /// Owns the on-device Gemma model and the current, in-memory chat session.
 class GemmaAssistantService extends ChangeNotifier {
   static const int _contextTokens = 2048;
-  static const int _replyTokens = 384;
+  // Short replies reduce decode time on mobile; users can ask follow-ups.
+  static const int _replyTokens = 96;
+  static final RegExp _healthTerms = RegExp(
+    r'\b(health|watch|sensor|reading|heart(?:\s+rate)?|pulse|spo2|oxygen|'
+    r'temperature|steps?|sos|accelerometer|vitals?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _greetingOnly = RegExp(
+    r'^(hi|hello|hey|hiya|yo|good morning|good afternoon|good evening)[!,. ]*$',
+    caseSensitive: false,
+  );
   static const String _systemInstruction = '''
-You are an informational wellness assistant using readings from a consumer smartwatch.
-Use only the supplied readings and their timestamps; say when a value is missing or old.
-Do not diagnose, claim that a reading proves a condition, or replace professional care.
-Explain uncertainty plainly and suggest contacting a qualified clinician for health concerns.
-If the user describes an emergency or severe symptoms, tell them to contact local emergency services.
+You are a concise informational wellness assistant. Answer in at most three short sentences unless the user asks for detail.
+For health questions, use only the supplied smartwatch readings and timestamps; say when data is missing or old.
+Do not diagnose or replace professional care. For severe symptoms or emergencies, advise contacting local emergency services.
 ''';
 
   InferenceModel? _model;
@@ -41,6 +49,15 @@ If the user describes an emergency or severe symptoms, tell them to contact loca
   GemmaAssistantState state = GemmaAssistantState.idle;
   double downloadProgress = 0;
   String? error;
+  Duration? firstTokenLatency;
+  Duration? generationDuration;
+  double? tokensPerSecond;
+  int lastGeneratedTokens = 0;
+  bool lastReplyWasLocalGreeting = false;
+  bool _lastTurnUsedHealthContext = false;
+
+  String get activeBackend =>
+      _model?.activeBackend?.toString().split('.').last ?? 'unknown';
 
   List<AssistantChatMessage> get messages => List.unmodifiable(_messages);
   bool get isBusy =>
@@ -55,6 +72,14 @@ If the user describes an emergency or severe symptoms, tell them to contact loca
     state = GemmaAssistantState.checkingModel;
     error = null;
     notifyListeners();
+    // Remove the incompatible GPU Artisan download so the generic model can be selected.
+    try {
+      await FlutterEdgeAi.uninstallModel(
+        LiteRtLmModels.gemma4E2bIt.gpu.file.installFilename,
+      );
+    } catch (_) {
+      // No old GPU Artisan file is installed; continue with the generic model.
+    }
     await _openModel();
   }
 
@@ -62,7 +87,11 @@ If the user describes an emergency or severe symptoms, tell them to contact loca
     state = GemmaAssistantState.loading;
     notifyListeners();
     try {
-      _model = await FlutterEdgeAi.getActiveModel(maxTokens: _contextTokens);
+      _model = await FlutterEdgeAi.getActiveModel(
+        maxTokens: _contextTokens,
+        // Prefer GPU based on the earlier device test; the generic model can fall back.
+        preferredBackend: PreferredBackend.gpu,
+      );
       _chat = await _model!.openChat(
         systemInstruction: _systemInstruction,
         maxOutputTokens: _replyTokens,
@@ -89,6 +118,7 @@ If the user describes an emergency or severe symptoms, tell them to contact loca
     notifyListeners();
     try {
       await FlutterEdgeAi.installModelFromCatalog(
+        // Use the generic artifact because GPU Artisan failed on the test phone.
         LiteRtLmModels.gemma4E2bIt.generic,
       ).withProgress((percent) {
         downloadProgress = (percent / 100).clamp(0.0, 1.0).toDouble();
@@ -111,32 +141,70 @@ If the user describes an emergency or severe symptoms, tell them to contact loca
 
     final userText = question.trim();
     _messages.add(AssistantChatMessage(isUser: true, text: userText));
+
+    // A greeting does not need model inference or any smartwatch data.
+    if (_greetingOnly.hasMatch(userText)) {
+      _messages.add(AssistantChatMessage(
+        isUser: false,
+        text: 'Hi! I can help with your smartwatch readings. What would you like to know?',
+      ));
+      lastReplyWasLocalGreeting = true;
+      _lastTurnUsedHealthContext = false;
+      notifyListeners();
+      return;
+    }
+
     final answer = AssistantChatMessage(isUser: false, text: '');
     _messages.add(answer);
+    lastReplyWasLocalGreeting = false;
+    firstTokenLatency = null;
+    generationDuration = null;
+    tokensPerSecond = null;
+    lastGeneratedTokens = 0;
     state = GemmaAssistantState.generating;
     error = null;
     notifyListeners();
 
-    final prompt = '''
-Smartwatch snapshot supplied by the app for this turn:
-$healthSnapshot
+    // Include readings only for health questions and short follow-ups to them.
+    final isHealthQuestion = _healthTerms.hasMatch(userText);
+    final isHealthFollowUp = _lastTurnUsedHealthContext &&
+        userText.split(RegExp(r'\s+')).length <= 6;
+    final includeHealthSnapshot = isHealthQuestion || isHealthFollowUp;
+    _lastTurnUsedHealthContext = includeHealthSnapshot;
+    final prompt = includeHealthSnapshot
+        ? 'Smartwatch readings for this question:\n$healthSnapshot\n\n$userText'
+        : userText;
 
-User question:
-$userText
-''';
+    // Track inference separately from chat rendering to identify backend speed.
+    final generationClock = Stopwatch()..start();
+    Timer? uiUpdateTimer;
+    var tokenCount = 0;
+    void scheduleUiUpdate() {
+      if (uiUpdateTimer?.isActive ?? false) return;
+      uiUpdateTimer = Timer(const Duration(milliseconds: 60), notifyListeners);
+    }
 
     try {
       await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
       await for (final response in chat.generateChatResponseAsync()) {
         if (response is TextResponse) {
+          firstTokenLatency ??= generationClock.elapsed;
+          tokenCount++;
           answer.text += response.token;
-          notifyListeners();
+          scheduleUiUpdate();
         }
       }
       if (answer.text.isEmpty) answer.text = 'No text response was generated.';
     } catch (e) {
       answer.text = 'Could not generate a response: $e';
     } finally {
+      uiUpdateTimer?.cancel();
+      generationClock.stop();
+      lastGeneratedTokens = tokenCount;
+      generationDuration = generationClock.elapsed;
+      tokensPerSecond = generationClock.elapsedMilliseconds == 0
+          ? 0
+          : tokenCount / (generationClock.elapsedMilliseconds / 1000);
       state = GemmaAssistantState.ready;
       notifyListeners();
     }
@@ -146,6 +214,12 @@ $userText
     if (state == GemmaAssistantState.generating) return;
     await _chat?.clearHistory();
     _messages.clear();
+    _lastTurnUsedHealthContext = false;
+    firstTokenLatency = null;
+    generationDuration = null;
+    tokensPerSecond = null;
+    lastGeneratedTokens = 0;
+    lastReplyWasLocalGreeting = false;
     notifyListeners();
   }
 

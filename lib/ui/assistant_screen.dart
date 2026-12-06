@@ -151,6 +151,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   Widget _chatView(GemmaAssistantService assistant) => Column(
         children: [
+          _performancePanel(assistant),
           Expanded(
             child: assistant.messages.isEmpty
                 ? const Center(
@@ -230,6 +231,48 @@ class _AssistantScreenState extends State<AssistantScreen> {
           ),
         ],
       );
+
+  Widget _performancePanel(GemmaAssistantService assistant) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text('Generic Gemma model'),
+                    const Spacer(),
+                    Text('Active: ${assistant.activeBackend}'),
+                  ],
+                ),
+                if (assistant.lastReplyWasLocalGreeting)
+                  Text(
+                    'Greeting answered locally; no model inference used.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  )
+                else if (assistant.generationDuration != null)
+                  Text(
+                    'Last reply: ${_seconds(assistant.firstTokenLatency)} to first text · '
+                    '${_seconds(assistant.generationDuration)} total · '
+                    '${assistant.tokensPerSecond?.toStringAsFixed(1) ?? '0'} tokens/s '
+                    '(${assistant.lastGeneratedTokens} tokens)',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  )
+                else
+                  Text(
+                    'GPU is preferred; active backend is reported by the runtime.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  String _seconds(Duration? duration) =>
+      duration == null ? '--' : '${(duration.inMilliseconds / 1000).toStringAsFixed(1)}s';
 
   void _send(GemmaAssistantService assistant) {
     final question = _input.text.trim();
