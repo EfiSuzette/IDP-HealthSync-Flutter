@@ -4,11 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 
+import 'model_download_service.dart';
+
 enum GemmaAssistantState {
   idle,
   checkingModel,
-  modelMissing,
-  downloading,
   loading,
   ready,
   generating,
@@ -24,6 +24,12 @@ class AssistantChatMessage {
 
 /// Owns the on-device Gemma model and the current, in-memory chat session.
 class GemmaAssistantService extends ChangeNotifier {
+  GemmaAssistantService(this._modelDownloads) {
+    _modelDownloads.status.addListener(_onModelDownloadChanged);
+    _onModelDownloadChanged();
+  }
+
+  final ModelDownloadService _modelDownloads;
   static const int _contextTokens = 2048;
   // Short replies reduce decode time on mobile; users can ask follow-ups.
   static const int _replyTokens = 96;
@@ -47,7 +53,6 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
   final List<AssistantChatMessage> _messages = [];
 
   GemmaAssistantState state = GemmaAssistantState.idle;
-  double downloadProgress = 0;
   String? error;
   Duration? firstTokenLatency;
   Duration? generationDuration;
@@ -62,11 +67,10 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
   List<AssistantChatMessage> get messages => List.unmodifiable(_messages);
   bool get isBusy =>
       state == GemmaAssistantState.checkingModel ||
-      state == GemmaAssistantState.downloading ||
       state == GemmaAssistantState.loading ||
       state == GemmaAssistantState.generating;
 
-  /// Check the installed model and load it only when the assistant is opened.
+  /// Load the installed model after the download service reports completion.
   Future<void> loadInstalledModel() async {
     if (state == GemmaAssistantState.ready || isBusy) return;
     state = GemmaAssistantState.checkingModel;
@@ -100,7 +104,8 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
       error = null;
     } on NoActiveModelError {
       await _closeModelHandles();
-      state = GemmaAssistantState.modelMissing;
+      state = GemmaAssistantState.error;
+      error = 'The Gemma model is not installed yet.';
     } catch (e) {
       await _closeModelHandles();
       state = GemmaAssistantState.error;
@@ -109,33 +114,20 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
     notifyListeners();
   }
 
-  /// Downloads the catalog-pinned Gemma 4 E2B build and opens a chat session.
-  Future<void> downloadAndLoadModel() async {
-    if (isBusy) return;
-    state = GemmaAssistantState.downloading;
-    downloadProgress = 0;
-    error = null;
-    notifyListeners();
-    try {
-      await FlutterEdgeAi.installModelFromCatalog(
-        // Use the generic artifact because GPU Artisan failed on the test phone.
-        LiteRtLmModels.gemma4E2bIt.generic,
-      ).withProgress((percent) {
-        downloadProgress = (percent / 100).clamp(0.0, 1.0).toDouble();
-        notifyListeners();
-      }).install();
-      await _openModel();
-    } catch (e) {
-      state = GemmaAssistantState.error;
-      error = 'Model download failed: $e';
-      notifyListeners();
+  void _onModelDownloadChanged() {
+    if (_modelDownloads.status.value.phase == ModelDownloadPhase.complete &&
+        state != GemmaAssistantState.ready &&
+        !isBusy) {
+      unawaited(loadInstalledModel());
     }
   }
 
   /// Adds a single health snapshot to this turn, then streams the answer.
   Future<void> sendMessage(String question, String healthSnapshot) async {
     final chat = _chat;
-    if (chat == null || state != GemmaAssistantState.ready || question.trim().isEmpty) {
+    if (chat == null ||
+        state != GemmaAssistantState.ready ||
+        question.trim().isEmpty) {
       return;
     }
 
@@ -144,10 +136,12 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
 
     // A greeting does not need model inference or any smartwatch data.
     if (_greetingOnly.hasMatch(userText)) {
-      _messages.add(AssistantChatMessage(
-        isUser: false,
-        text: 'Hi! I can help with your smartwatch readings. What would you like to know?',
-      ));
+      _messages.add(
+        AssistantChatMessage(
+          isUser: false,
+          text: 'Hi! I can help with your smartwatch readings. What would you like to know?',
+        ),
+      );
       lastReplyWasLocalGreeting = true;
       _lastTurnUsedHealthContext = false;
       notifyListeners();
@@ -167,7 +161,8 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
 
     // Include readings only for health questions and short follow-ups to them.
     final isHealthQuestion = _healthTerms.hasMatch(userText);
-    final isHealthFollowUp = _lastTurnUsedHealthContext &&
+    final isHealthFollowUp =
+        _lastTurnUsedHealthContext &&
         userText.split(RegExp(r'\s+')).length <= 6;
     final includeHealthSnapshot = isHealthQuestion || isHealthFollowUp;
     _lastTurnUsedHealthContext = includeHealthSnapshot;
@@ -225,6 +220,7 @@ Do not diagnose or replace professional care. For severe symptoms or emergencies
 
   @override
   void dispose() {
+    _modelDownloads.status.removeListener(_onModelDownloadChanged);
     unawaited(_closeModelHandles());
     super.dispose();
   }

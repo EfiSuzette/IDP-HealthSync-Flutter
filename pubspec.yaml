@@ -41,6 +41,10 @@ dependencies:
   flutter_local_notifications: ^23.0.4
   flutter_edge_ai: ^2.8.0
   flutter_edge_ai_litertlm: ^1.23.0
+  path_provider: ^2.1.6
+  record: ^6.1.2
+  sherpa_onnx: ^2.0.4
+  http: ^1.7.0
 
 dev_dependencies:
   flutter_test:
@@ -63,6 +67,12 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Bundle English Moonshine Tiny so speech recognition works offline at first launch.
+  assets:
+    - assets/models/moonshine/encoder_model.ort
+    - assets/models/moonshine/decoder_model_merged.ort
+    - assets/models/moonshine/tokens.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:
