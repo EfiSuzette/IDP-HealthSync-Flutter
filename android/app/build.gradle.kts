@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Contributors can build debug APKs without the private signing credentials.
+val releaseKeys = Properties()
+val keysFile = rootProject.file("key.properties")
+if (keysFile.isFile) {
+    keysFile.inputStream().use { releaseKeys.load(it) }
+}
+val missingKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .filter { releaseKeys.getProperty(it).isNullOrBlank() }
 
 android {
     namespace = "com.example.smartwatch_app"
@@ -16,8 +27,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.smartwatch_app"
+        applicationId = "com.healthsync.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // LiteRT-LM models require Android API 30 or newer.
@@ -31,12 +41,27 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = releaseKeys.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let { file(it) }
+            storePassword = releaseKeys.getProperty("storePassword")
+            keyAlias = releaseKeys.getProperty("keyAlias")
+            keyPassword = releaseKeys.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
+    }
+}
+
+// Stop release builds before packaging if the signing configuration is incomplete.
+if (missingKeys.isNotEmpty()) {
+    val message = "Missing entries in android/key.properties: ${missingKeys.joinToString()}"
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doFirst { error(message) }
     }
 }
 
