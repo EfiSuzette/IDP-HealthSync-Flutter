@@ -110,13 +110,30 @@ lib/
 
 ## Prerequisites and installation
 
+### Device system requirements
+
+**The recommended specifications are engineering estimates for running the on-device AI assistant.** They have not been validated through device benchmarks. The app does not enforce an 8 GB RAM or 5 GB free storage minimum.
+
+| Specification | App requirement | Recommended for AI (estimates) |
+| --- | --- | --- |
+| Operating system | Android 11 (API 30) or later | Android 13 or later |
+| Processor | No specific CPU model or core count required by the app | Modern 64-bit octa-core processor |
+| RAM | No minimum enforced by the app | 8 GB or more |
+| Free storage | The Gemma model alone occupies about 2.59 GB | 5 GB or more before setup |
+| GPU | The app requests GPU acceleration for Gemma | LiteRT-LM-compatible GPU |
+| Bluetooth | BLE for live monitoring | BLE for live monitoring |
+| Microphone | Required for voice input | Built-in microphone |
+| Internet | Required for the initial Gemma download | Stable Wi-Fi during setup |
+
+### Development environment
+
 | Requirement | Project configuration |
 | --- | --- |
 | Flutter | 3.47.0 or later for the locked dependencies |
 | Dart | 3.13.5 or later within Dart 3 |
 | Android toolchain | Android SDK Platform 37 and Java 17 compatibility |
-| Android device | Android 11 (API 30) or later, with BLE for live monitoring |
-| Model setup | Internet access and free local storage for the initial Gemma download |
+
+### Installation
 
 Clone or download this repository. Open the directory containing `pubspec.yaml`, connect an Android device with USB debugging enabled and run the following commands.
 
@@ -199,6 +216,15 @@ The app also writes time synchronization data and journal acknowledgements. Afte
 Live sensor values, step counts, the heart rate chart and live symptom messages remain in memory. The app does not maintain a continuous history of vital signs. Gemma is installed separately from the journal. Moonshine assets ship with the app.
 
 ## On-device AI
+
+### AI model downloads
+
+| Model | Format | Source | Download |
+| --- | --- | --- | --- |
+| Gemma 4 E2B IT | `.litertlm` | Hugging Face | [Direct download](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/b3ca0d2f076785a8f4b2219ddbd2bdb99954eae1/gemma-4-E2B-it.litertlm) |
+| Moonshine Tiny English (Quantized) | `.ort` files in a `.tar.bz2` archive | Sherpa-ONNX GitHub Releases | [Direct download](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2) |
+
+HealthSync downloads Gemma automatically at startup if needed and bundles Moonshine for offline speech recognition. Normal use requires no manual downloads.
 
 ### Gemma setup
 
